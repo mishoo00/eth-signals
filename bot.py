@@ -33,12 +33,11 @@ FEE = 0.0008
 MAX_CANDLES = 144
 INST = "ETH-USDT-SWAP"
 OKX = "https://www.okx.com"
-CT_VAL = 0.1   # كل عقد = 0.1 ETH
-LOT = 0.01     # أصغر خطوة للعقود
+CT_VAL = 0.1
+LOT = 0.01
 TAG = "[تجريبي] " if TRADING == "demo" else ("[حقيقي] " if TRADING == "live" else "")
 
 
-# ---------- تيليجرام ----------
 def tg(text):
     print(text)
     if not TOKEN or not CHAT:
@@ -50,7 +49,6 @@ def tg(text):
         print("telegram error:", type(e).__name__)
 
 
-# ---------- البيانات والمؤشرات (من OKX نفسها، نفس العقد اللي نتداوله) ----------
 def klines():
     r = requests.get(OKX + "/api/v5/market/candles",
                      params={"instId": INST, "bar": "5m", "limit": "300"}, timeout=20)
@@ -58,7 +56,7 @@ def klines():
     j = r.json()
     if j.get("code") != "0":
         raise RuntimeError("okx candles %s %s" % (j.get("code"), j.get("msg")))
-    rows = [x for x in j["data"] if x[8] == "1"]   # الشموع المقفلة فقط
+    rows = [x for x in j["data"] if x[8] == "1"]
     rows.sort(key=lambda x: int(x[0]))
     return [(int(x[0]), float(x[2]), float(x[3]), float(x[4])) for x in rows]
 
@@ -104,21 +102,22 @@ def detect(candles):
     a = atr(candles)
     price = closes[-1]
     side = None
-    if e20[-1] > e50[-1] and e50[-1] > e50[-10] and closes[-2] < e20[-2] and price > e20[-1] and 50 <= r <= 70:
+    up = e20[-1] > e50[-1] and e50[-1] > e50[-10]
+    down = e20[-1] < e50[-1] and e50[-1] < e50[-10]
+    if up and closes[-2] < e20[-2] and price > e20[-1] and 50 <= r <= 70:
         side = "buy"
-    elif e20[-1] < e50[-1] and e50[-1] < e50[-10] and closes[-2] > e20[-2] and price < e20[-1] and 30 <= r <= 50:
+    elif down and closes[-2] > e20[-2] and price < e20[-1] and 30 <= r <= 50:
         side = "sell"
     return side, price, a, r, e20[-1], e50[-1]
 
 
-# ---------- السجل والحالة ----------
 def load():
     try:
         with open(FILE) as f:
             d = json.load(f)
     except Exception:
         return {}, []
-    if isinstance(d, list):          # الصيغة القديمة
+    if isinstance(d, list):
         return {}, d
     return d.get("state", {}), d.get("signals", [])
 
@@ -133,7 +132,7 @@ def note_error(state, kind, text, msgs):
     n = errs.get(kind, 0) + 1
     errs[kind] = n
     print("error", kind, n, text)
-    if n == 3 or (n > 3 and n % 12 == 0):   # أول تنبيه بعد 3 مرات، وبعدها كل ساعة تقريبًا
+    if n == 3 or (n > 3 and n % 12 == 0):
         msgs.append("⚠️ %s%s (تكررت %d مرات)\n%s" % (TAG, kind, n, text[:200]))
 
 
@@ -163,7 +162,7 @@ def resolve(sigs, candles):
         for c in later:
             hit_sl = c[2] <= s["sl"] if buy else c[1] >= s["sl"]
             hit_tp = c[1] >= s["tp"] if buy else c[2] <= s["tp"]
-            if hit_sl:  # نفحص الوقف أول (تحفظًا)
+            if hit_sl:
                 res = ("sl", -1.0)
                 break
             if hit_tp:
@@ -201,13 +200,12 @@ def stats(sigs):
     return "\n".join(lines)
 
 
-# ---------- OKX ----------
 def okx(method, path, body=None):
     now = datetime.now(timezone.utc)
     ts = now.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (now.microsecond // 1000)
     b = json.dumps(body) if body is not None else ""
-    sig = base64.b64encode(hmac.new(SEC.encode(), (ts + method + path + b).encode(),
-                                    hashlib.sha256).digest()).decode()
+    msg = (ts + method + path + b).encode()
+    sig = base64.b64encode(hmac.new(SEC.encode(), msg, hashlib.sha256).digest()).decode()
     h = {"OK-ACCESS-KEY": KEY, "OK-ACCESS-SIGN": sig, "OK-ACCESS-TIMESTAMP": ts,
          "OK-ACCESS-PASSPHRASE": PASS, "Content-Type": "application/json"}
     if TRADING == "demo":
@@ -218,8 +216,8 @@ def okx(method, path, body=None):
     except Exception:
         raise RuntimeError("okx http %s" % r.status_code)
     if j.get("code") != "0":
-        raise RuntimeError("okx %s code %s %s %s" % (path.split("?")[0], j.get("code"),
-                                                      j.get("msg"), str(j.get("data"))[:200]))
+        raise RuntimeError("okx %s code %s %s %s" % (
+            path.split("?")[0], j.get("code"), j.get("msg"), str(j.get("data"))[:200]))
     return j.get("data", [])
 
 
@@ -246,7 +244,8 @@ def pending_algos():
     res = []
     for t in ("oco", "conditional"):
         try:
-            res += okx("GET", "/api/v5/trade/orders-algo-pending?ordType=%s&instId=%s" % (t, INST))
+            q = "/api/v5/trade/orders-algo-pending?ordType=%s&instId=%s" % (t, INST)
+            res += okx("GET", q)
         except Exception as e:
             print("algo query", t, str(e)[:120])
     return res
@@ -272,8 +271,8 @@ def size(entry, sl, avail):
     dist = abs(entry - sl)
     if dist <= 0:
         return 0.0
-    sz = RISK_USD / (dist * CT_VAL)                       # الحجم اللي يخلي الخسارة = RISK_USD
-    cap = min(CAPITAL, avail) * MAX_LEV                   # سقف القيمة الكلية
+    sz = RISK_USD / (dist * CT_VAL)
+    cap = min(CAPITAL, avail) * MAX_LEV
     sz = min(sz, cap / (entry * CT_VAL))
     return int(sz * 100) / 100.0
 
@@ -310,12 +309,10 @@ def try_open(sig, sigs):
         return "⏸️ %sما فتحت الصفقة: السعر تحرك وتجاوز الوقف أو الهدف" % TAG
     okx("POST", "/api/v5/account/set-leverage",
         {"instId": INST, "lever": str(MAX_LEV), "mgnMode": "isolated"})
-    body = {"instId": INST, "tdMode": "isolated", "side": sig["side"], "ordType": "market",
-            "sz": "%.2f" % sz,
-            "attachAlgoOrds": [{"tpTriggerPx": "%.2f" % sig["tp"], "tpOrdPx": "-1",
-                                "tpTriggerPxType": "last",
-                                "slTriggerPx": "%.2f" % sig["sl"], "slOrdPx": "-1",
-                                "slTriggerPxType": "last"}]}
+    algo = {"tpTriggerPx": "%.2f" % sig["tp"], "tpOrdPx": "-1", "tpTriggerPxType": "last",
+            "slTriggerPx": "%.2f" % sig["sl"], "slOrdPx": "-1", "slTriggerPxType": "last"}
+    body = {"instId": INST, "tdMode": "isolated", "side": sig["side"],
+            "ordType": "market", "sz": "%.2f" % sz, "attachAlgoOrds": [algo]}
     t0 = int(time.time() * 1000)
     d = okx("POST", "/api/v5/trade/order", body)[0]
     if d.get("sCode") != "0":
@@ -323,18 +320,23 @@ def try_open(sig, sigs):
     fill = None
     time.sleep(1.5)
     try:
-        o = okx("GET", "/api/v5/trade/order?instId=%s&ordId=%s" % (INST, d["ordId"]))[0]
+        q = "/api/v5/trade/order?instId=%s&ordId=%s" % (INST, d["ordId"])
+        o = okx("GET", q)[0]
         fill = round(float(o.get("avgPx") or 0), 2) or None
     except Exception as e:
         print("fill query", str(e)[:120])
     dist = abs(sig["entry"] - sig["sl"])
     sig["exec"] = {"status": "open", "mode": TRADING, "ordId": d["ordId"], "sz": sz,
                    "fill": fill, "open_ts": t0}
-    return ("%s %sفتحت صفقة %s ETH\nالدخول: %.2f%s\nالكمية: %.2f عقد (%.3f ETH)\n"
-            "وقف الخسارة: %.2f\nالهدف: %.2f\nالخسارة المتوقعة: -%.2f$ | الربح المتوقع: +%.2f$") % (
-        "🟢" if buy else "🔴", TAG, "شراء" if buy else "بيع", sig["entry"],
-        (" (فعلي %.2f)" % fill) if fill else "", sz, sz * CT_VAL, sig["sl"], sig["tp"],
-        sz * CT_VAL * dist, sz * CT_VAL * abs(sig["tp"] - sig["entry"]))
+    fill_txt = (" (فعلي %.2f)" % fill) if fill else ""
+    loss = sz * CT_VAL * dist
+    gain = sz * CT_VAL * abs(sig["tp"] - sig["entry"])
+    text = "%s %sفتحت صفقة %s ETH\n" % ("🟢" if buy else "🔴", TAG, "شراء" if buy else "بيع")
+    text += "الدخول: %.2f%s\n" % (sig["entry"], fill_txt)
+    text += "الكمية: %.2f عقد (%.3f ETH)\n" % (sz, sz * CT_VAL)
+    text += "وقف الخسارة: %.2f\nالهدف: %.2f\n" % (sig["sl"], sig["tp"])
+    text += "الخسارة المتوقعة: -%.2f$ | الربح المتوقع: +%.2f$" % (loss, gain)
+    return text
 
 
 def sync_exec(sigs):
@@ -350,16 +352,18 @@ def sync_exec(sigs):
             pos = position_open()
             msgs.append("⏰ %sأغلقت الصفقة لانتهاء مدتها" % TAG)
         if pos is None:
-            h = okx("GET", "/api/v5/account/positions-history?instType=SWAP&instId=%s&limit=1" % INST)
+            q = "/api/v5/account/positions-history?instType=SWAP&instId=%s&limit=1" % INST
+            h = okx("GET", q)
             fresh = bool(h) and int(h[0].get("uTime") or 0) >= ex.get("open_ts", 0)
             stale = time.time() * 1000 - ex.get("open_ts", 0) > 2 * 3600 * 1000
             if not fresh and not stale:
                 continue
-            pnl = float(h[0].get("realizedPnl") or h[0].get("pnl") or 0) if fresh else 0.0
+            pnl = 0.0
+            if fresh:
+                pnl = float(h[0].get("realizedPnl") or h[0].get("pnl") or 0)
             ex.update({"status": "closed", "pnl_usd": round(pnl, 2), "closed_day": today(),
                        "closed_ts": int(time.time())})
             if fresh:
-                # نخلي سجل الإشارة يطابق النتيجة الفعلية في OKX
                 risk_usd = ex.get("sz", 0) * CT_VAL * abs(s["entry"] - s["sl"])
                 if risk_usd > 0:
                     s["r"] = round(pnl / risk_usd, 3)
@@ -381,13 +385,13 @@ def self_test():
             return
         px = last_price()
         out.append("السعر: %.2f" % px)
-        okx("POST", "/api/v5/account/set-leverage", {"instId": INST, "lever": "2", "mgnMode": "isolated"})
+        okx("POST", "/api/v5/account/set-leverage",
+            {"instId": INST, "lever": "2", "mgnMode": "isolated"})
         out.append("الرافعة ✅")
-        body = {"instId": INST, "tdMode": "isolated", "side": "buy", "ordType": "market", "sz": "0.01",
-                "attachAlgoOrds": [{"tpTriggerPx": "%.2f" % (px * 1.02), "tpOrdPx": "-1",
-                                    "tpTriggerPxType": "last",
-                                    "slTriggerPx": "%.2f" % (px * 0.98), "slOrdPx": "-1",
-                                    "slTriggerPxType": "last"}]}
+        algo = {"tpTriggerPx": "%.2f" % (px * 1.02), "tpOrdPx": "-1", "tpTriggerPxType": "last",
+                "slTriggerPx": "%.2f" % (px * 0.98), "slOrdPx": "-1", "slTriggerPxType": "last"}
+        body = {"instId": INST, "tdMode": "isolated", "side": "buy", "ordType": "market",
+                "sz": "0.01", "attachAlgoOrds": [algo]}
         d = okx("POST", "/api/v5/trade/order", body)[0]
         out.append("الأمر ✅" if d.get("sCode") == "0" else "الأمر ❌ " + str(d.get("sMsg")))
         time.sleep(2)
@@ -402,7 +406,6 @@ def self_test():
     tg("🧪 نتيجة الاختبار:\n" + "\n".join(out))
 
 
-# ---------- التشغيل ----------
 def main():
     if MODE == "test":
         self_test()
@@ -419,12 +422,13 @@ def main():
             tg("\n\n".join(msgs))
         return
 
+    names = {"tp": "الهدف", "sl": "الوقف", "expired": "انتهت مدتها"}
     for s in resolve(sigs, candles):
-        if s.get("exec"):      # لو في صفقة فعلية، رسالة OKX هي المرجع
+        if s.get("exec"):
             continue
         msgs.append("%s إشارة %s انتهت: %s (%+.2fR)" % (
             "✅" if s["r"] > 0 else "❌", "شراء" if s["side"] == "buy" else "بيع",
-            {"tp": "الهدف", "sl": "الوقف", "expired": "انتهت مدتها"}[s["status"]], s["r"]))
+            names[s["status"]], s["r"]))
 
     trading_on = TRADING != "off" and KEY and SEC and PASS
     if trading_on:
@@ -435,9 +439,34 @@ def main():
             note_error(state, "الاتصال بـ OKX", str(e), msgs)
 
     side, price, a, r, e20, e50 = detect(candles)
-    new = None
-    if side and not any(s.get("status") == "open" for s in sigs) \
-            and not any(s.get("id") == candles[-1][0] for s in sigs):
+    has_open = any(s.get("status") == "open" for s in sigs)
+    seen = any(s.get("id") == candles[-1][0] for s in sigs)
+    if side and not has_open and not seen:
         k = 1 if side == "buy" else -1
+        sl = round(price - k * 1.5 * a, 2)
+        tp = round(price + k * 3.75 * a, 2)
         new = {"id": candles[-1][0], "side": side, "entry": round(price, 2),
-               "sl": round(price - k *
+               "sl": sl, "tp": tp, "status": "open"}
+        sigs.append(new)
+        head = "🟢" if side == "buy" else "🔴"
+        word = "شراء" if side == "buy" else "بيع"
+        msgs.append("%s إشارة %s ETH\nالدخول: %.2f\nوقف الخسارة: %.2f\nالهدف: %.2f\nRSI: %.0f" % (
+            head, word, new["entry"], sl, tp, r))
+        if trading_on:
+            try:
+                msgs.append(try_open(new, sigs))
+            except Exception as e:
+                msgs.append("⚠️ %sمشكلة في فتح الصفقة: %s" % (TAG, str(e)[:200]))
+    save(state, sigs)
+
+    if MODE == "manual":
+        msgs.append("✅ شغّال | السعر %.2f | EMA20 %.2f | EMA50 %.2f | RSI %.0f\n"
+                    "التداول التلقائي: %s\n%s" % (price, e20, e50, r, TRADING, stats(sigs)))
+    if msgs:
+        tg("\n\n".join(msgs))
+    else:
+        print("لا جديد")
+
+
+if __name__ == "__main__":
+    main()
