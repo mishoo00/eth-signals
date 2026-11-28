@@ -618,12 +618,15 @@
   "tp": 1658.74,
   "status": "open",
   "exec": {
-   "status": "open",
+   "status": "closed",
    "mode": "demo",
    "ordId": "4140000527534968832",
    "sz": 3.03,
    "fill": 1647.73,
-   "open_ts": 1795884030304
+   "open_ts": 1795884030304,
+   "pnl_usd": 2.66,
+   "closed_day": "2026-11-28",
+   "closed_ts": 1795884626
   }
  }
 ]
