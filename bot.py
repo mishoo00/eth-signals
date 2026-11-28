@@ -50,12 +50,16 @@ def tg(text):
         print("telegram error:", type(e).__name__)
 
 
-# ---------- البيانات والمؤشرات ----------
+# ---------- البيانات والمؤشرات (من OKX نفسها، نفس العقد اللي نتداوله) ----------
 def klines():
-    r = requests.get("https://data-api.binance.vision/api/v3/klines",
-                     params={"symbol": "ETHUSDT", "interval": "5m", "limit": 300}, timeout=20)
+    r = requests.get(OKX + "/api/v5/market/candles",
+                     params={"instId": INST, "bar": "5m", "limit": "300"}, timeout=20)
     r.raise_for_status()
-    rows = r.json()[:-1]  # نحذف الشمعة الحالية (لسه ما قفلت)
+    j = r.json()
+    if j.get("code") != "0":
+        raise RuntimeError("okx candles %s %s" % (j.get("code"), j.get("msg")))
+    rows = [x for x in j["data"] if x[8] == "1"]   # الشموع المقفلة فقط
+    rows.sort(key=lambda x: int(x[0]))
     return [(int(x[0]), float(x[2]), float(x[3]), float(x[4])) for x in rows]
 
 
@@ -107,19 +111,37 @@ def detect(candles):
     return side, price, a, r, e20[-1], e50[-1]
 
 
-# ---------- سجل الإشارات ----------
+# ---------- السجل والحالة ----------
 def load():
     try:
         with open(FILE) as f:
             d = json.load(f)
-            return d if isinstance(d, list) else []
     except Exception:
-        return []
+        return {}, []
+    if isinstance(d, list):          # الصيغة القديمة
+        return {}, d
+    return d.get("state", {}), d.get("signals", [])
 
 
-def save(s):
+def save(state, sigs):
     with open(FILE, "w") as f:
-        json.dump(s, f, indent=1, ensure_ascii=False)
+        json.dump({"state": state, "signals": sigs}, f, indent=1, ensure_ascii=False)
+
+
+def note_error(state, kind, text, msgs):
+    errs = state.setdefault("errs", {})
+    n = errs.get(kind, 0) + 1
+    errs[kind] = n
+    print("error", kind, n, text)
+    if n == 3 or (n > 3 and n % 12 == 0):   # أول تنبيه بعد 3 مرات، وبعدها كل ساعة تقريبًا
+        msgs.append("⚠️ %s%s (تكررت %d مرات)\n%s" % (TAG, kind, n, text[:200]))
+
+
+def clear_error(state, kind, msgs):
+    errs = state.setdefault("errs", {})
+    if errs.get(kind, 0) >= 3:
+        msgs.append("✅ %sرجع الاتصال: %s" % (TAG, kind))
+    errs[kind] = 0
 
 
 def fee_r(s):
@@ -159,14 +181,24 @@ def resolve(sigs, candles):
 
 
 def stats(sigs):
+    lines = []
+    ex = [s["exec"] for s in sigs if s.get("exec") and s["exec"].get("status") == "closed"]
+    if ex:
+        pnl = [e.get("pnl_usd", 0) for e in ex]
+        w = [p for p in pnl if p > 0]
+        op = [s for s in sigs if s.get("exec") and s["exec"].get("status") == "open"]
+        lines.append("💰 الفعلي (OKX): %d صفقة مقفلة | رابحة %d (%.0f%%) | صافي %+.2f$ | مفتوحة %d" % (
+            len(ex), len(w), 100 * len(w) / len(ex), sum(pnl), len(op)))
     d = [s for s in sigs if s.get("status") in ("tp", "sl", "expired")]
     o = [s for s in sigs if s.get("status") == "open"]
-    if not d:
-        return "📊 السجل: ما في صفقات مقفلة لسه (مفتوحة: %d)" % len(o)
-    w = [s for s in d if s.get("r", 0) > 0]
-    tot = sum(s.get("r", 0) for s in d)
-    return "📊 السجل: %d مقفلة | رابحة %d (%.0f%%) | صافي %+.2fR | مفتوحة %d" % (
-        len(d), len(w), 100 * len(w) / len(d), tot, len(o))
+    if d:
+        w = [s for s in d if s.get("r", 0) > 0]
+        tot = sum(s.get("r", 0) for s in d)
+        lines.append("📊 الإشارات: %d مقفلة | رابحة %d (%.0f%%) | صافي %+.2fR | مفتوحة %d" % (
+            len(d), len(w), 100 * len(w) / len(d), tot, len(o)))
+    else:
+        lines.append("📊 الإشارات: ما في مقفلة لسه (مفتوحة: %d)" % len(o))
+    return "\n".join(lines)
 
 
 # ---------- OKX ----------
@@ -292,16 +324,16 @@ def try_open(sig, sigs):
     time.sleep(1.5)
     try:
         o = okx("GET", "/api/v5/trade/order?instId=%s&ordId=%s" % (INST, d["ordId"]))[0]
-        fill = float(o.get("avgPx") or 0) or None
+        fill = round(float(o.get("avgPx") or 0), 2) or None
     except Exception as e:
         print("fill query", str(e)[:120])
     dist = abs(sig["entry"] - sig["sl"])
     sig["exec"] = {"status": "open", "mode": TRADING, "ordId": d["ordId"], "sz": sz,
                    "fill": fill, "open_ts": t0}
-    return ("%s %sفتحت صفقة %s ETH\nالدخول: %s%s\nالكمية: %.2f عقد (%.3f ETH)\n"
+    return ("%s %sفتحت صفقة %s ETH\nالدخول: %.2f%s\nالكمية: %.2f عقد (%.3f ETH)\n"
             "وقف الخسارة: %.2f\nالهدف: %.2f\nالخسارة المتوقعة: -%.2f$ | الربح المتوقع: +%.2f$") % (
         "🟢" if buy else "🔴", TAG, "شراء" if buy else "بيع", sig["entry"],
-        (" (فعلي %s)" % fill) if fill else "", sz, sz * CT_VAL, sig["sl"], sig["tp"],
+        (" (فعلي %.2f)" % fill) if fill else "", sz, sz * CT_VAL, sig["sl"], sig["tp"],
         sz * CT_VAL * dist, sz * CT_VAL * abs(sig["tp"] - sig["entry"]))
 
 
@@ -319,13 +351,20 @@ def sync_exec(sigs):
             msgs.append("⏰ %sأغلقت الصفقة لانتهاء مدتها" % TAG)
         if pos is None:
             h = okx("GET", "/api/v5/account/positions-history?instType=SWAP&instId=%s&limit=1" % INST)
-            fresh = h and int(h[0].get("uTime") or 0) >= ex.get("open_ts", 0)
+            fresh = bool(h) and int(h[0].get("uTime") or 0) >= ex.get("open_ts", 0)
             stale = time.time() * 1000 - ex.get("open_ts", 0) > 2 * 3600 * 1000
             if not fresh and not stale:
                 continue
             pnl = float(h[0].get("realizedPnl") or h[0].get("pnl") or 0) if fresh else 0.0
             ex.update({"status": "closed", "pnl_usd": round(pnl, 2), "closed_day": today(),
                        "closed_ts": int(time.time())})
+            if fresh:
+                # نخلي سجل الإشارة يطابق النتيجة الفعلية في OKX
+                risk_usd = ex.get("sz", 0) * CT_VAL * abs(s["entry"] - s["sl"])
+                if risk_usd > 0:
+                    s["r"] = round(pnl / risk_usd, 3)
+                if s.get("status") == "open":
+                    s["status"] = "tp" if pnl > 0 else "sl"
             msgs.append("%s %sانقفلت الصفقة: %+.2f$ (بعد الرسوم)" % (
                 "✅" if pnl > 0 else "❌", TAG, pnl))
     return msgs
@@ -368,14 +407,32 @@ def main():
     if MODE == "test":
         self_test()
         return
-    candles = klines()
-    sigs = load()
+    state, sigs = load()
     msgs = []
-    resolved = resolve(sigs, candles)
-    for s in resolved:
+    try:
+        candles = klines()
+        clear_error(state, "جلب الأسعار", msgs)
+    except Exception as e:
+        note_error(state, "جلب الأسعار", str(e)[:150], msgs)
+        save(state, sigs)
+        if msgs:
+            tg("\n\n".join(msgs))
+        return
+
+    for s in resolve(sigs, candles):
+        if s.get("exec"):      # لو في صفقة فعلية، رسالة OKX هي المرجع
+            continue
         msgs.append("%s إشارة %s انتهت: %s (%+.2fR)" % (
             "✅" if s["r"] > 0 else "❌", "شراء" if s["side"] == "buy" else "بيع",
             {"tp": "الهدف", "sl": "الوقف", "expired": "انتهت مدتها"}[s["status"]], s["r"]))
+
+    trading_on = TRADING != "off" and KEY and SEC and PASS
+    if trading_on:
+        try:
+            msgs += sync_exec(sigs)
+            clear_error(state, "الاتصال بـ OKX", msgs)
+        except Exception as e:
+            note_error(state, "الاتصال بـ OKX", str(e), msgs)
 
     side, price, a, r, e20, e50 = detect(candles)
     new = None
@@ -383,33 +440,4 @@ def main():
             and not any(s.get("id") == candles[-1][0] for s in sigs):
         k = 1 if side == "buy" else -1
         new = {"id": candles[-1][0], "side": side, "entry": round(price, 2),
-               "sl": round(price - k * 1.5 * a, 2), "tp": round(price + k * 3.75 * a, 2),
-               "status": "open"}
-        sigs.append(new)
-        msgs.append("%s إشارة %s ETH\nالدخول: %.2f\nوقف الخسارة: %.2f\nالهدف: %.2f\nRSI: %.0f" % (
-            "🟢" if side == "buy" else "🔴", "شراء" if side == "buy" else "بيع",
-            new["entry"], new["sl"], new["tp"], r))
-
-    if TRADING != "off" and KEY and SEC and PASS:
-        try:
-            msgs += sync_exec(sigs)
-        except Exception as e:
-            msgs.append("⚠️ %sمشكلة في مزامنة الصفقات: %s" % (TAG, str(e)[:200]))
-        if new:
-            try:
-                msgs.append(try_open(new, sigs))
-            except Exception as e:
-                msgs.append("⚠️ %sمشكلة في فتح الصفقة: %s" % (TAG, str(e)[:200]))
-    save(sigs)
-
-    if MODE == "manual":
-        msgs.append("✅ شغّال | السعر %.2f | EMA20 %.2f | EMA50 %.2f | RSI %.0f\n"
-                    "التداول التلقائي: %s\n%s" % (price, e20, e50, r, TRADING, stats(sigs)))
-    if msgs:
-        tg("\n\n".join(msgs))
-    else:
-        print("لا جديد")
-
-
-if __name__ == "__main__":
-    main()
+               "sl": round(price - k *
