@@ -616,7 +616,7 @@
   "entry": 1648.36,
   "sl": 1644.21,
   "tp": 1658.74,
-  "status": "open",
+  "status": "sl",
   "exec": {
    "status": "closed",
    "mode": "demo",
@@ -627,6 +627,7 @@
    "pnl_usd": 2.66,
    "closed_day": "2026-11-28",
    "closed_ts": 1795884626
-  }
+  },
+  "r": -1.318
  }
 ]
