@@ -1382,15 +1382,19 @@
    "entry": 1407.21,
    "sl": 1395.16,
    "tp": 1437.34,
-   "status": "open",
+   "status": "sl",
    "exec": {
-    "status": "open",
+    "status": "closed",
     "mode": "demo",
     "ordId": "4158985507820720128",
     "sz": 1.65,
     "fill": 1405.06,
-    "open_ts": 1796449826827
-   }
+    "open_ts": 1796449826827,
+    "pnl_usd": -1.86,
+    "closed_day": "2026-12-05",
+    "closed_ts": 1796450121
+   },
+   "r": -0.938
   }
  ]
 }
