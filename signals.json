@@ -2399,14 +2399,34 @@
    "entry": 1462.42,
    "sl": 1464.79,
    "tp": 1456.49,
-   "status": "open",
+   "status": "sl",
    "exec": {
-    "status": "open",
+    "status": "closed",
     "mode": "demo",
     "ordId": "4181081382143315968",
     "sz": 3.41,
     "fill": 1462.6,
-    "open_ts": 1797108335198
+    "open_ts": 1797108335198,
+    "pnl_usd": -1.47,
+    "closed_day": "2026-12-12",
+    "closed_ts": 1797109247
+   },
+   "r": -1.824
+  },
+  {
+   "id": 1797108900000,
+   "side": "sell",
+   "entry": 1462.34,
+   "sl": 1464.58,
+   "tp": 1456.73,
+   "status": "open",
+   "exec": {
+    "status": "open",
+    "mode": "demo",
+    "ordId": "4181112019218780160",
+    "sz": 3.41,
+    "fill": 1462.7,
+    "open_ts": 1797109248257
    }
   }
  ]
